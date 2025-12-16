@@ -1,0 +1,283 @@
+
+-- =============================================
+-- Smart Tailor System - Multi-Tenant Database Schema
+-- Optimized for MSSQL Server
+-- =============================================
+
+-- 0. Tenants (Companies)
+-- Stores: Company Name, Mobile, Email, Plan, Expiry, Status
+IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Tenants]') AND type in (N'U'))
+BEGIN
+    CREATE TABLE [dbo].[Tenants](
+        [ID] [nvarchar](50) NOT NULL PRIMARY KEY,
+        [CompanyName] [nvarchar](255) NOT NULL,
+        [CreatedAt] [datetime] DEFAULT GETDATE(),
+        [SubscriptionStatus] [nvarchar](50) DEFAULT 'ACTIVE', -- ACTIVE, SUSPENDED, EXPIRED
+        [SubscriptionEndDate] [datetime] NULL,
+        [PlanType] [nvarchar](50) DEFAULT 'STANDARD', -- BASIC, STANDARD, PREMIUM
+        [ContactPhone] [nvarchar](50) NULL, -- Mobile Number
+        [ContactEmail] [nvarchar](255) NULL -- Email Address
+    );
+END
+GO
+
+-- 0.1 Users (Unified Login)
+-- Stores: Username, Password (Linked to Tenant)
+IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Users]') AND type in (N'U'))
+BEGIN
+    CREATE TABLE [dbo].[Users](
+        [ID] [nvarchar](50) NOT NULL PRIMARY KEY,
+        [TenantID] [nvarchar](50) NOT NULL,
+        [Username] [nvarchar](100) NOT NULL,
+        [Password] [nvarchar](255) NOT NULL,
+        [Role] [nvarchar](50) NOT NULL, -- ADMIN, SHOWROOM, FACTORY
+        [EntityID] [nvarchar](50) NULL,
+        [DisplayName] [nvarchar](100) NULL,
+        FOREIGN KEY ([TenantID]) REFERENCES [dbo].[Tenants] ([ID]) ON DELETE CASCADE
+    );
+    
+    IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'IX_Users_Tenant_Username' AND object_id = OBJECT_ID('Users'))
+    BEGIN
+        CREATE UNIQUE INDEX [IX_Users_Tenant_Username] ON [dbo].[Users] ([TenantID], [Username]);
+    END
+END
+GO
+
+-- 0.2 System Logs
+IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[SystemLogs]') AND type in (N'U'))
+BEGIN
+    CREATE TABLE [dbo].[SystemLogs](
+        [ID] [int] IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [TenantID] [nvarchar](50) NULL,
+        [CompanyName] [nvarchar](255) NULL,
+        [ErrorType] [nvarchar](100) NULL,
+        [Message] [nvarchar](max) NULL,
+        [Url] [nvarchar](max) NULL,
+        [Timestamp] [datetime] DEFAULT GETDATE()
+    );
+END
+GO
+
+-- 0.3 Support Messages
+IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[SupportMessages]') AND type in (N'U'))
+BEGIN
+    CREATE TABLE [dbo].[SupportMessages](
+        [ID] [int] IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [TenantID] [nvarchar](50) NOT NULL,
+        [SenderRole] [nvarchar](50) NOT NULL,
+        [Message] [nvarchar](max) NOT NULL,
+        [Timestamp] [datetime] DEFAULT GETDATE(),
+        [IsRead] [bit] DEFAULT 0,
+        FOREIGN KEY ([TenantID]) REFERENCES [dbo].[Tenants] ([ID]) ON DELETE CASCADE
+    );
+END
+GO
+
+-- 1. Factories
+IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Factories]') AND type in (N'U'))
+BEGIN
+    CREATE TABLE [dbo].[Factories](
+        [ID] [nvarchar](50) NOT NULL PRIMARY KEY,
+        [TenantID] [nvarchar](50) NOT NULL,
+        [Name] [nvarchar](255) NOT NULL,
+        FOREIGN KEY ([TenantID]) REFERENCES [dbo].[Tenants] ([ID]) ON DELETE CASCADE
+    );
+END
+GO
+
+-- 2. Showrooms
+IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Showrooms]') AND type in (N'U'))
+BEGIN
+    CREATE TABLE [dbo].[Showrooms](
+        [ID] [nvarchar](50) NOT NULL PRIMARY KEY,
+        [TenantID] [nvarchar](50) NOT NULL,
+        [Name] [nvarchar](255) NOT NULL,
+        [VatNumber] [nvarchar](50) NULL,
+        [Address] [nvarchar](max) NULL,
+        [GoogleMapUrl] [nvarchar](max) NULL,
+        [IsActive] [bit] DEFAULT 1,
+        [LinkedFactoryID] [nvarchar](50) NULL,
+        [HasFactoryAccess] [bit] DEFAULT 0,
+        FOREIGN KEY ([TenantID]) REFERENCES [dbo].[Tenants] ([ID]) ON DELETE CASCADE
+    );
+END
+GO
+
+-- 3. Employees
+IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Employees]') AND type in (N'U'))
+BEGIN
+    CREATE TABLE [dbo].[Employees](
+        [ID] [nvarchar](50) NOT NULL PRIMARY KEY,
+        [TenantID] [nvarchar](50) NOT NULL,
+        [Name] [nvarchar](255) NOT NULL,
+        [Role] [nvarchar](50) NOT NULL,
+        [Phone] [nvarchar](50) NULL,
+        [JoinDate] [date] DEFAULT GETDATE(),
+        [Email] [nvarchar](255) NULL,
+        [ManagedShowroomID] [nvarchar](50) NULL,
+        [FactoryID] [nvarchar](50) NULL,
+        FOREIGN KEY ([TenantID]) REFERENCES [dbo].[Tenants] ([ID]) ON DELETE CASCADE
+    );
+END
+GO
+
+-- 4. Customers
+IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Customers]') AND type in (N'U'))
+BEGIN
+    CREATE TABLE [dbo].[Customers](
+        [ID] [nvarchar](50) NOT NULL PRIMARY KEY,
+        [TenantID] [nvarchar](50) NOT NULL,
+        [Name] [nvarchar](255) NOT NULL,
+        [Phone] [nvarchar](50) NOT NULL,
+        [Email] [nvarchar](255) NULL,
+        [ShowroomID] [nvarchar](50) NULL,
+        [PreferredTailorID] [nvarchar](50) NULL,
+        [LastOrderDate] [datetime] NULL,
+        [TotalSpent] [float] DEFAULT 0,
+        [OrdersCount] [int] DEFAULT 0,
+        
+        -- Measurements
+        [MeasureLength] [float] DEFAULT 0,
+        [MeasureShoulder] [float] DEFAULT 0,
+        [MeasureChest] [float] DEFAULT 0,
+        [MeasureWaist] [float] DEFAULT 0,
+        [MeasureKom] [float] DEFAULT 0,
+        [MeasureNeck] [float] DEFAULT 0,
+        [MeasureHand] [float] DEFAULT 0,
+        [MeasureKabk] [float] DEFAULT 0,
+        [MeasureMafsal] [float] DEFAULT 0,
+        [MeasureKhatwa] [float] DEFAULT 0,
+        [MeasureBelly] [float] DEFAULT 0,
+        [MeasureHips] [float] DEFAULT 0,
+        [MeasureChestWidth] [float] DEFAULT 0,
+        [MeasureWrist] [float] DEFAULT 0,
+        [MeasurePlacketLength] [float] DEFAULT 0,
+        [MeasureCollarWidth] [float] DEFAULT 0,
+        [MeasureSideLength] [float] DEFAULT 0,
+        [MeasureShoulderSlope] [float] DEFAULT 0,
+        [MeasureArmholeDepth] [float] DEFAULT 0,
+
+        FOREIGN KEY ([TenantID]) REFERENCES [dbo].[Tenants] ([ID]) ON DELETE CASCADE
+    );
+END
+GO
+
+-- 5. Inventory (Fabrics)
+IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Fabrics]') AND type in (N'U'))
+BEGIN
+    CREATE TABLE [dbo].[Fabrics](
+        [ID] [nvarchar](50) NOT NULL PRIMARY KEY,
+        [TenantID] [nvarchar](50) NOT NULL,
+        [Name] [nvarchar](255) NOT NULL,
+        [PricePerMeter] [float] DEFAULT 0,
+        FOREIGN KEY ([TenantID]) REFERENCES [dbo].[Tenants] ([ID]) ON DELETE CASCADE
+    );
+END
+GO
+
+-- 6. Fabric Variants
+IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[FabricVariants]') AND type in (N'U'))
+BEGIN
+    CREATE TABLE [dbo].[FabricVariants](
+        [ID] [int] IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [TenantID] [nvarchar](50) NOT NULL,
+        [FabricID] [nvarchar](50) NOT NULL,
+        [Color] [nvarchar](100) NOT NULL,
+        [Quantity] [float] DEFAULT 0,
+        FOREIGN KEY ([FabricID]) REFERENCES [dbo].[Fabrics] ([ID]) ON DELETE CASCADE
+    );
+END
+GO
+
+-- 7. Styles
+IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Styles]') AND type in (N'U'))
+BEGIN
+    CREATE TABLE [dbo].[Styles](
+        [ID] [nvarchar](50) NOT NULL PRIMARY KEY,
+        [TenantID] [nvarchar](50) NOT NULL,
+        [Name] [nvarchar](100) NOT NULL,
+        [Category] [nvarchar](50) NOT NULL,
+        [IconID] [nvarchar](50) NULL,
+        [ImageUrl] [nvarchar](max) NULL,
+        FOREIGN KEY ([TenantID]) REFERENCES [dbo].[Tenants] ([ID]) ON DELETE CASCADE
+    );
+END
+GO
+
+-- 8. Settings
+IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Settings]') AND type in (N'U'))
+BEGIN
+    CREATE TABLE [dbo].[Settings](
+        [TenantID] [nvarchar](50) NOT NULL,
+        [Key] [nvarchar](50) NOT NULL,
+        [Value] [nvarchar](max) NOT NULL,
+        PRIMARY KEY ([TenantID], [Key]),
+        FOREIGN KEY ([TenantID]) REFERENCES [dbo].[Tenants] ([ID]) ON DELETE CASCADE
+    );
+END
+GO
+
+-- 9. Orders
+IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Orders]') AND type in (N'U'))
+BEGIN
+    CREATE TABLE [dbo].[Orders](
+        [ID] [nvarchar](50) NOT NULL,
+        [TenantID] [nvarchar](50) NOT NULL,
+        [CustomerID] [nvarchar](50) NOT NULL,
+        [CustomerName] [nvarchar](255) NULL,
+        [Phone] [nvarchar](50) NULL,
+        [ShowroomID] [nvarchar](50) NOT NULL,
+        [OrderDate] [datetime] DEFAULT GETDATE(),
+        [DeliveryDate] [datetime] NULL,
+        [Status] [nvarchar](50) NOT NULL, 
+        
+        -- Measurements Snapshot
+        [MeasureLength] [float] DEFAULT 0,
+        [MeasureShoulder] [float] DEFAULT 0,
+        [MeasureChest] [float] DEFAULT 0,
+        [MeasureWaist] [float] DEFAULT 0,
+        [MeasureKom] [float] DEFAULT 0,
+        [MeasureNeck] [float] DEFAULT 0,
+        [MeasureHand] [float] DEFAULT 0,
+        [MeasureKabk] [float] DEFAULT 0,
+        [MeasureMafsal] [float] DEFAULT 0,
+        [MeasureKhatwa] [float] DEFAULT 0,
+        [MeasureBelly] [float] DEFAULT 0,
+        [MeasureHips] [float] DEFAULT 0,
+        [MeasureChestWidth] [float] DEFAULT 0,
+        [MeasureWrist] [float] DEFAULT 0,
+        [MeasurePlacketLength] [float] DEFAULT 0,
+        [MeasureCollarWidth] [float] DEFAULT 0,
+        [MeasureSideLength] [float] DEFAULT 0,
+        [MeasureShoulderSlope] [float] DEFAULT 0,
+        [MeasureArmholeDepth] [float] DEFAULT 0,
+
+        -- Details
+        [FabricName] [nvarchar](255) NULL,
+        [FabricColor] [nvarchar](100) NULL,
+        [FabricUsed] [float] DEFAULT 0,
+        [CollarType] [nvarchar](100) NULL,
+        [CuffType] [nvarchar](100) NULL,
+        [PocketType] [nvarchar](100) NULL,
+        [PlacketType] [nvarchar](100) NULL,
+        [Notes] [nvarchar](max) NULL,
+        [Price] [decimal](18, 2) DEFAULT 0,
+
+        -- Operations
+        [PrintCount] [int] DEFAULT 0,
+        [InvoicePrintCount] [int] DEFAULT 0,
+        [FactoryPrintCount] [int] DEFAULT 0,
+        [ReprintRequested] [bit] DEFAULT 0,
+        [ReprintReason] [nvarchar](max) NULL,
+
+        -- Assignment
+        [AssignedTailorID] [nvarchar](50) NULL,
+        [PreferredTailorID] [nvarchar](50) NULL,
+
+        PRIMARY KEY CLUSTERED ([ID] ASC),
+        FOREIGN KEY ([TenantID]) REFERENCES [dbo].[Tenants] ([ID]) ON DELETE CASCADE,
+        FOREIGN KEY ([CustomerID]) REFERENCES [dbo].[Customers] ([ID]),
+        FOREIGN KEY ([ShowroomID]) REFERENCES [dbo].[Showrooms] ([ID])
+    );
+END
+GO
